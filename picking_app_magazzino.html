@@ -1,0 +1,583 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover" />
+  <title>Picking Magazzino</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --panel: #111827;
+      --panel-2: #1f2937;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok: #16a34a;
+      --err: #dc2626;
+      --warn: #ea580c;
+      --accent: #2563eb;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, Arial, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+    }
+    .wrap {
+      max-width: 900px;
+      margin: 0 auto;
+      padding: 14px;
+    }
+    .card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 18px;
+      padding: 14px;
+      margin-bottom: 12px;
+      box-shadow: 0 10px 30px rgba(0,0,0,.2);
+    }
+    h1, h2, h3 { margin: 0 0 8px 0; }
+    .muted { color: var(--muted); font-size: 14px; }
+    .grid {
+      display: grid;
+      gap: 10px;
+      grid-template-columns: 1fr;
+    }
+    @media (min-width: 760px) {
+      .grid-2 { grid-template-columns: 1fr 1fr; }
+      .grid-3 { grid-template-columns: 1fr 1fr 1fr; }
+    }
+    button, select, input[type="file"], input[type="text"] {
+      width: 100%;
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px 16px;
+      font-size: 18px;
+      background: var(--panel-2);
+      color: var(--text);
+    }
+    button {
+      background: var(--accent);
+      font-weight: 700;
+      border: none;
+    }
+    button.secondary { background: #475569; }
+    button.ok { background: var(--ok); }
+    button.err { background: var(--err); }
+    button.warn { background: var(--warn); }
+    button:disabled { opacity: .5; }
+    .big {
+      font-size: 22px;
+      padding: 18px;
+    }
+    .status {
+      text-align: center;
+      font-weight: 900;
+      font-size: 40px;
+      padding: 18px;
+      border-radius: 18px;
+      min-height: 86px;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      letter-spacing: .5px;
+    }
+    .status.ok { background: rgba(22,163,74,.18); color: #86efac; border: 1px solid rgba(22,163,74,.35); }
+    .status.err { background: rgba(220,38,38,.18); color: #fca5a5; border: 1px solid rgba(220,38,38,.35); }
+    .status.idle { background: rgba(148,163,184,.12); color: #cbd5e1; border: 1px solid rgba(148,163,184,.2); }
+    .pill {
+      display: inline-block;
+      padding: 6px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      background: var(--panel-2);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      margin-right: 6px;
+      margin-bottom: 6px;
+    }
+    .progress {
+      height: 22px;
+      background: #0b1220;
+      border-radius: 999px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+    }
+    .progress > div {
+      height: 100%;
+      width: 0%;
+      background: linear-gradient(90deg, #16a34a, #22c55e);
+      transition: width .2s ease;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 14px;
+    }
+    th, td {
+      text-align: left;
+      padding: 8px 6px;
+      border-bottom: 1px solid var(--border);
+    }
+    .reader {
+      width: 100%;
+      min-height: 280px;
+      border-radius: 18px;
+      overflow: hidden;
+      background: #000;
+    }
+    .hidden { display: none; }
+    .kpi { font-size: 28px; font-weight: 900; }
+    .small { font-size: 12px; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="card">
+      <h1>📦 Picking Magazzino</h1>
+      <div class="muted">Carica un file Excel/CSV con colonne <span class="mono">CONSEGNA</span>, <span class="mono">CODICE</span>, <span class="mono">QTA</span>. La fotocamera funziona bene quando questa pagina è pubblicata in <span class="mono">https</span>.</div>
+    </div>
+
+    <div class="card grid grid-2">
+      <div>
+        <h3>1. Carica ordini</h3>
+        <input id="fileInput" type="file" accept=".xlsx,.xls,.csv" />
+        <div class="muted" style="margin-top:8px">Accetta Excel o CSV. Il primo foglio viene letto automaticamente.</div>
+      </div>
+      <div>
+        <h3>2. Seleziona consegna</h3>
+        <select id="deliverySelect" disabled>
+          <option value="">Prima carica il file</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="card grid grid-3">
+      <div>
+        <div class="muted">Righe attese</div>
+        <div id="kpiRows" class="kpi">0</div>
+      </div>
+      <div>
+        <div class="muted">Consegne</div>
+        <div id="kpiDeliveries" class="kpi">0</div>
+      </div>
+      <div>
+        <div class="muted">Scansioni sessione</div>
+        <div id="kpiScans" class="kpi">0</div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="grid grid-2">
+        <button id="startBtn" class="big ok" disabled>📷 Avvia fotocamera</button>
+        <button id="stopBtn" class="big secondary" disabled>⏹️ Ferma fotocamera</button>
+      </div>
+      <div style="height:10px"></div>
+      <input id="manualInput" type="text" placeholder="Oppure inserisci/scansiona qui con lettore Bluetooth/USB e premi Invio" />
+      <div style="height:10px"></div>
+      <div id="reader" class="reader hidden"></div>
+    </div>
+
+    <div class="card">
+      <div id="status" class="status idle">Pronto</div>
+      <div style="height:12px"></div>
+      <div class="grid grid-3">
+        <div>
+          <div class="muted">Consegna corrente</div>
+          <div id="currentDelivery" class="mono">-</div>
+        </div>
+        <div>
+          <div class="muted">Ultimo codice</div>
+          <div id="lastCode" class="mono">-</div>
+        </div>
+        <div>
+          <div class="muted">Progresso</div>
+          <div id="progressText" class="mono">0 / 0</div>
+        </div>
+      </div>
+      <div style="height:10px"></div>
+      <div class="progress"><div id="bar"></div></div>
+      <div style="height:8px"></div>
+      <div id="deliveryState"></div>
+    </div>
+
+    <div class="card grid grid-2">
+      <button id="finishBtn" class="warn">✅ Chiudi consegna e salva esito</button>
+      <button id="exportBtn" class="secondary">⬇️ Esporta report CSV</button>
+    </div>
+
+    <div class="card">
+      <h3>Dettaglio articoli</h3>
+      <div class="muted">Mostra atteso, scansionato e differenze per la consegna selezionata.</div>
+      <div style="overflow:auto; max-height: 320px; margin-top:10px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Codice</th>
+              <th>Atteso</th>
+              <th>Scansionato</th>
+              <th>Diff.</th>
+              <th>Esito</th>
+            </tr>
+          </thead>
+          <tbody id="detailBody"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h3>Storico consegne chiuse</h3>
+      <div class="muted">Salvato sul telefono/browser.</div>
+      <div style="overflow:auto; max-height: 260px; margin-top:10px;">
+        <table>
+          <thead>
+            <tr>
+              <th>Data/Ora</th>
+              <th>Consegna</th>
+              <th>Esito</th>
+              <th>Progressi</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const els = {
+    fileInput: $('fileInput'), deliverySelect: $('deliverySelect'), startBtn: $('startBtn'), stopBtn: $('stopBtn'),
+    manualInput: $('manualInput'), reader: $('reader'), status: $('status'), currentDelivery: $('currentDelivery'),
+    lastCode: $('lastCode'), progressText: $('progressText'), bar: $('bar'), detailBody: $('detailBody'),
+    finishBtn: $('finishBtn'), exportBtn: $('exportBtn'), kpiRows: $('kpiRows'), kpiDeliveries: $('kpiDeliveries'),
+    kpiScans: $('kpiScans'), deliveryState: $('deliveryState'), historyBody: $('historyBody')
+  };
+
+  let expectedByDelivery = {};   // { delivery: { code: qty } }
+  let scannedByDelivery = {};    // { delivery: { code: qty } }
+  let html5Scanner = null;
+  let totalScans = 0;
+  let cameraRunning = false;
+
+  function normalize(s) {
+    return String(s ?? '').trim();
+  }
+
+  function findHeaderKey(row, aliases) {
+    const keys = Object.keys(row || {});
+    const match = keys.find(k => aliases.some(a => normalize(k).toUpperCase() === a));
+    return match || null;
+  }
+
+  function beep(type) {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.type = 'sine';
+      osc.frequency.value = type === 'ok' ? 880 : 220;
+      gain.gain.value = 0.05;
+      osc.start();
+      osc.stop(ctx.currentTime + 0.12);
+    } catch (_) {}
+  }
+
+  function vibrate(ms) {
+    if (navigator.vibrate) navigator.vibrate(ms);
+  }
+
+  function setStatus(text, type='idle') {
+    els.status.textContent = text;
+    els.status.className = `status ${type}`;
+  }
+
+  function persistHistory(item) {
+    const key = 'picking_history_v1';
+    const arr = JSON.parse(localStorage.getItem(key) || '[]');
+    arr.unshift(item);
+    localStorage.setItem(key, JSON.stringify(arr.slice(0, 300)));
+    renderHistory();
+  }
+
+  function renderHistory() {
+    const arr = JSON.parse(localStorage.getItem('picking_history_v1') || '[]');
+    els.historyBody.innerHTML = arr.map(x => `
+      <tr>
+        <td>${x.time}</td>
+        <td class="mono">${x.delivery}</td>
+        <td>${x.result}</td>
+        <td>${x.done} / ${x.total}</td>
+      </tr>
+    `).join('') || '<tr><td colspan="4" class="muted">Nessuno storico</td></tr>';
+  }
+
+  function updateKPIs() {
+    const rows = Object.values(expectedByDelivery).reduce((a, map) => a + Object.keys(map).length, 0);
+    els.kpiRows.textContent = rows;
+    els.kpiDeliveries.textContent = Object.keys(expectedByDelivery).length;
+    els.kpiScans.textContent = totalScans;
+  }
+
+  function populateDeliveries() {
+    const ds = Object.keys(expectedByDelivery).sort();
+    els.deliverySelect.innerHTML = ds.length
+      ? ds.map(d => `<option value="${d}">${d}</option>`).join('')
+      : '<option value="">Nessuna consegna</option>';
+    els.deliverySelect.disabled = ds.length === 0;
+    els.startBtn.disabled = ds.length === 0;
+    els.currentDelivery.textContent = ds[0] || '-';
+    renderDelivery();
+  }
+
+  function currentDelivery() {
+    return els.deliverySelect.value;
+  }
+
+  function getExpected(delivery) {
+    return expectedByDelivery[delivery] || {};
+  }
+
+  function getScanned(delivery) {
+    if (!scannedByDelivery[delivery]) scannedByDelivery[delivery] = {};
+    return scannedByDelivery[delivery];
+  }
+
+  function deliveryStats(delivery) {
+    const exp = getExpected(delivery);
+    const scan = getScanned(delivery);
+    const codes = Object.keys(exp);
+    const total = codes.reduce((a, c) => a + Number(exp[c] || 0), 0);
+    const done = codes.reduce((a, c) => a + Math.min(Number(scan[c] || 0), Number(exp[c] || 0)), 0);
+    const anyErr = Object.keys(scan).some(c => (scan[c] || 0) > (exp[c] || 0) || !exp[c]);
+    const allOk = codes.every(c => Number(scan[c] || 0) === Number(exp[c] || 0)) && !anyErr;
+    return { total, done, anyErr, allOk };
+  }
+
+  function renderDelivery() {
+    const delivery = currentDelivery();
+    els.currentDelivery.textContent = delivery || '-';
+    const exp = getExpected(delivery);
+    const scan = getScanned(delivery);
+    const allCodes = Array.from(new Set([...Object.keys(exp), ...Object.keys(scan)])).sort();
+
+    els.detailBody.innerHTML = allCodes.map(code => {
+      const e = Number(exp[code] || 0);
+      const s = Number(scan[code] || 0);
+      const diff = s - e;
+      let esito = 'OK';
+      if (!e && s) esito = 'NON PREVISTO';
+      else if (s < e) esito = 'MANCANO';
+      else if (s > e) esito = 'TROPPI';
+      return `
+        <tr>
+          <td class="mono">${code}</td>
+          <td>${e}</td>
+          <td>${s}</td>
+          <td>${diff > 0 ? '+'+diff : diff}</td>
+          <td>${esito}</td>
+        </tr>
+      `;
+    }).join('') || '<tr><td colspan="5" class="muted">Nessuna riga</td></tr>';
+
+    const stats = deliveryStats(delivery);
+    els.progressText.textContent = `${stats.done} / ${stats.total}`;
+    els.bar.style.width = stats.total ? `${Math.round((stats.done / stats.total) * 100)}%` : '0%';
+    els.deliveryState.innerHTML = `
+      <span class="pill">Consegna: <span class="mono">${delivery || '-'}</span></span>
+      <span class="pill">Esito: ${stats.allOk ? 'CONSEGNA OK' : (stats.anyErr ? 'CONSEGNA ERRATA' : 'IN CORSO')}</span>
+      <span class="pill">Codici attesi: ${Object.keys(exp).length}</span>
+    `;
+  }
+
+  function closeDelivery() {
+    const delivery = currentDelivery();
+    if (!delivery) return;
+    const stats = deliveryStats(delivery);
+    const result = stats.allOk ? 'CONSEGNA OK' : 'CONSEGNA ERRATA';
+    persistHistory({
+      time: new Date().toLocaleString('it-IT'),
+      delivery,
+      result,
+      done: stats.done,
+      total: stats.total
+    });
+    setStatus(result, stats.allOk ? 'ok' : 'err');
+    if (stats.allOk) { beep('ok'); vibrate(120); } else { beep('err'); vibrate([100,60,100]); }
+  }
+
+  function processCode(raw) {
+    const code = normalize(raw);
+    if (!code) return;
+    const delivery = currentDelivery();
+    if (!delivery) {
+      setStatus('Seleziona una consegna', 'err');
+      return;
+    }
+
+    els.lastCode.textContent = code;
+    const exp = getExpected(delivery);
+    const scan = getScanned(delivery);
+    scan[code] = Number(scan[code] || 0) + 1;
+    totalScans += 1;
+    updateKPIs();
+
+    const expected = Number(exp[code] || 0);
+    const current = Number(scan[code] || 0);
+
+    if (!expected) {
+      setStatus('❌ PRODOTTO NON PREVISTO', 'err');
+      beep('err');
+      vibrate([120, 70, 120]);
+    } else if (current > expected) {
+      setStatus('❌ QUANTITÀ SUPERATA', 'err');
+      beep('err');
+      vibrate([120, 70, 120]);
+    } else {
+      const statsAfter = deliveryStats(delivery);
+      if (statsAfter.allOk) {
+        setStatus('✅ CONSEGNA COMPLETA', 'ok');
+        beep('ok');
+        vibrate(140);
+      } else {
+        setStatus('✅ OK', 'ok');
+        beep('ok');
+        vibrate(70);
+      }
+    }
+
+    renderDelivery();
+    window.clearTimeout(window.__pickTimer);
+    window.__pickTimer = window.setTimeout(() => setStatus('Pronto', 'idle'), 1400);
+  }
+
+  async function startCamera() {
+    if (cameraRunning) return;
+    els.reader.classList.remove('hidden');
+    html5Scanner = new Html5Qrcode('reader');
+    try {
+      await html5Scanner.start(
+        { facingMode: 'environment' },
+        { fps: 10, qrbox: { width: 260, height: 180 } },
+        (decodedText) => processCode(decodedText),
+        () => {}
+      );
+      cameraRunning = true;
+      els.startBtn.disabled = true;
+      els.stopBtn.disabled = false;
+      setStatus('Fotocamera attiva', 'idle');
+    } catch (e) {
+      setStatus('Errore fotocamera: apri la pagina in https', 'err');
+      console.error(e);
+    }
+  }
+
+  async function stopCamera() {
+    if (!html5Scanner || !cameraRunning) return;
+    await html5Scanner.stop();
+    await html5Scanner.clear();
+    cameraRunning = false;
+    els.reader.classList.add('hidden');
+    els.startBtn.disabled = false;
+    els.stopBtn.disabled = true;
+    setStatus('Fotocamera fermata', 'idle');
+  }
+
+  function parseWorkbook(data) {
+    const wb = XLSX.read(data, { type: 'binary' });
+    const sheet = wb.Sheets[wb.SheetNames[0]];
+    const rows = XLSX.utils.sheet_to_json(sheet, { defval: '' });
+    if (!rows.length) throw new Error('File vuoto');
+
+    const out = {};
+    const first = rows[0];
+    const deliveryKey = findHeaderKey(first, ['CONSEGNA', 'ORDINE', 'ORDER']);
+    const codeKey = findHeaderKey(first, ['CODICE', 'ARTICOLO', 'SKU', 'PRODOTTO', 'CODE']);
+    const qtyKey = findHeaderKey(first, ['QTA', 'QTA (PZ O CNF)', 'QTA (PZ O CNF) ', 'QUANTITA', 'QUANTITÀ', 'QTY']);
+
+    if (!deliveryKey || !codeKey || !qtyKey) {
+      throw new Error('Colonne non trovate. Servono CONSEGNA, CODICE, QTA');
+    }
+
+    rows.forEach(r => {
+      const d = normalize(r[deliveryKey]);
+      const c = normalize(r[codeKey]);
+      const q = Number(String(r[qtyKey]).replace(',', '.')) || 0;
+      if (!d || !c) return;
+      if (!out[d]) out[d] = {};
+      out[d][c] = Number(out[d][c] || 0) + q;
+    });
+    return out;
+  }
+
+  function exportCSV() {
+    const lines = [['Consegna','Codice','Atteso','Scansionato','Differenza','Esito']];
+    Object.keys(expectedByDelivery).sort().forEach(delivery => {
+      const exp = getExpected(delivery);
+      const scan = getScanned(delivery);
+      const all = Array.from(new Set([...Object.keys(exp), ...Object.keys(scan)])).sort();
+      all.forEach(code => {
+        const e = Number(exp[code] || 0);
+        const s = Number(scan[code] || 0);
+        const diff = s - e;
+        let esito = 'OK';
+        if (!e && s) esito = 'NON PREVISTO';
+        else if (s < e) esito = 'MANCANO';
+        else if (s > e) esito = 'TROPPI';
+        lines.push([delivery, code, e, s, diff, esito]);
+      });
+    });
+    const csv = lines.map(r => r.map(v => `"${String(v).replaceAll('"','""')}"`).join(';')).join('\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'report_picking.csv';
+    a.click();
+    URL.revokeObjectURL(url);
+  }
+
+  els.fileInput.addEventListener('change', (e) => {
+    const file = e.target.files[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = (evt) => {
+      try {
+        expectedByDelivery = parseWorkbook(evt.target.result);
+        scannedByDelivery = {};
+        totalScans = 0;
+        updateKPIs();
+        populateDeliveries();
+        setStatus('Ordini caricati', 'ok');
+      } catch (err) {
+        setStatus(err.message || 'Errore caricamento file', 'err');
+      }
+    };
+    reader.readAsBinaryString(file);
+  });
+
+  els.deliverySelect.addEventListener('change', renderDelivery);
+  els.startBtn.addEventListener('click', startCamera);
+  els.stopBtn.addEventListener('click', stopCamera);
+  els.finishBtn.addEventListener('click', closeDelivery);
+  els.exportBtn.addEventListener('click', exportCSV);
+  els.manualInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      processCode(els.manualInput.value);
+      els.manualInput.value = '';
+    }
+  });
+
+  renderHistory();
+  renderDelivery();
+})();
+</script>
+</body>
+</html>
